@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Financial Insights Platform</title>
+    <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f5; }
+        .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+        .card { background: white; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .header { text-align: center; margin-bottom: 30px; }
+        .header h1 { color: #2c3e50; margin-bottom: 10px; }
+        .controls { display: flex; gap: 15px; align-items: center; flex-wrap: wrap; margin-bottom: 20px; }
+        input, select, button { padding: 10px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; }
+        button { background: #3498db; color: white; border: none; cursor: pointer; transition: background 0.3s; }
+        button:hover { background: #2980b9; }
+        button.delete { background: #e74c3c; }
+        button.delete:hover { background: #c0392b; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        .chart-container { height: 400px; margin: 20px 0; }
+        .ratios-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin: 20px 0; }
+        .ratio-card { background: #f8f9fa; padding: 15px; border-radius: 6px; text-align: center; }
+        .ratio-value { font-size: 24px; font-weight: bold; color: #2c3e50; }
+        .ratio-label { color: #7f8c8d; font-size: 12px; text-transform: uppercase; }
+        table { width: 100%; border-collapse: collapse; margin: 15px 0; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #ddd; }
+        th { background: #f8f9fa; font-weight: 600; }
+        .loading { text-align: center; padding: 20px; color: #7f8c8d; }
+        .error { color: #e74c3c; padding: 10px; background: #fdf2f2; border-radius: 4px; margin: 10px 0; }
+        .success { color: #27ae60; padding: 10px; background: #f0f9f0; border-radius: 4px; margin: 10px 0; }
+        .portfolio-form { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        .export-btn { background: #27ae60; }
+        .export-btn:hover { background: #229954; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Financial Insights & Analysis Platform</h1>
+            <p>Stock Analysis, Portfolio Tracking & Financial Ratios</p>
+        </div>
+
+        <!-- Stock Search & Controls -->
+        <div class="card">
+            <div class="controls">
+                <input type="text" id="tickerInput" placeholder="Enter ticker (e.g., AAPL)" value="AAPL">
+                <select id="periodSelect">
+                    <option value="1mo">1 Month</option>
+                    <option value="3mo">3 Months</option>
+                    <option value="6mo">6 Months</option>
+                    <option value="1y" selected>1 Year</option>
+                    <option value="2y">2 Years</option>
+                    <option value="5y">5 Years</option>
+                    <option value="max">Max</option>
+                </select>
+                <select id="intervalSelect">
+                    <option value="1d" selected>Daily</option>
+                    <option value="1wk">Weekly</option>
+                    <option value="1mo">Monthly</option>
+                </select>
+                <button onclick="loadStockData()">Load Data</button>
+                <span id="loadingIndicator" class="loading" style="display: none;">Loading...</span>
+            </div>
+        </div>
+
+        <!-- Candlestick Chart -->
+        <div class="card">
+            <h2 id="chartTitle">Stock Chart</h2>
+            <div id="chartContainer" class="chart-container"></div>
+            <button class="export-btn" onclick="exportChartData()">Export Chart Data to CSV</button>
+        </div>
+
+        <!-- Financial Ratios & Dividends -->
+        <div class="grid">
+            <div class="card">
+                <h2>Key Financial Ratios</h2>
+                <div id="ratiosContainer" class="ratios-grid">
+                    <div class="loading">Enter a ticker to view ratios</div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Recent Dividends</h2>
+                <div id="dividendsContainer">
+                    <div class="loading">Enter a ticker to view dividends</div>
+                </div>
+                <button class="export-btn" onclick="exportDividends()">Export Dividends to CSV</button>
+            </div>
+        </div>
+
+        <!-- Portfolio Management -->
+        <div class="card">
+            <h2>Portfolio Management</h2>
+            <div class="portfolio-form">
+                <input type="text" id="addTicker" placeholder="Ticker" value="AAPL">
+                <input type="number" id="addShares" placeholder="Shares" value="10" step="0.01">
+                <input type="number" id="addCost" placeholder="Average Cost" value="100" step="0.01">
+                <button onclick="addPosition()">Add/Update Position</button>
+            </div>
+            <div id="portfolioContainer">
+                <div class="loading">Loading portfolio...</div>
+            </div>
+        </div>
+
+        <!-- Messages -->
+        <div id="messageContainer"></div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:5000/api';
+        let currentStockData = null;
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', function() {
+            loadStockData();
+            loadPortfolio();
+        });
+
+        // Load stock data
+        async function loadStockData() {
+            const ticker = document.getElementById('tickerInput').value.toUpperCase();
+            const period = document.getElementById('periodSelect').value;
+            const interval = document.getElementById('intervalSelect').value;
+            
+            if (!ticker) return;
+
+            showLoading(true);
+            try {
+                const response = await fetch(`${API_BASE}/stock/${ticker}?period=${period}&interval=${interval}`);
+                const data = await response.json();
+                
+                if (data.prices) {
+                    currentStockData = data;
+                    displayChart(data.prices, ticker);
+                    displayRatios(data.ratios);
+                    displayDividends(data.dividends);
+                    document.getElementById('chartTitle').textContent = `${ticker} - Stock Chart`;
+                } else {
+                    showMessage('No data available for this ticker', 'error');
+                }
+            } catch (error) {
+                showMessage('Error loading stock data: ' + error.message, 'error');
+            } finally {
+                showLoading(false);
+            }
+        }
+
+        // Display candlestick chart with Plotly
+        function displayChart(prices, ticker) {
+            if (!prices || prices.length === 0) return;
+
+            const trace = {
+                x: prices.map(p => p.date),
+                open: prices.map(p => p.open),
+                high: prices.map(p => p.high),
+                low: prices.map(p => p.low),
+                close: prices.map(p => p.close),
+                type: 'candlestick',
+                name: ticker,
+                increasing: {line: {color: '#26a69a'}},
+                decreasing: {line: {color: '#ef5350'}}
+            };
+
+            const traces = [trace];
+
+            // Add moving averages if available
+            if (prices[0].sma_20) {
+                traces.push({
+                    x: prices.map(p => p.date),
+                    y: prices.map(p => p.sma_20),
+                    type: 'scatter',
+                    mode: 'lines',
+                    name: 'SMA 20',
+                    line: {color: '#ff9800', width: 2}
+                });
+            }
+
+            if (prices[0].sma_50) {
+                traces.push({
+                    x: prices.map(p => p.date),
+                    y: prices.map(p => p.sma_50),
+                    type: 'scatter',
+                    mode: 'lines',
+                    name: 'SMA 50',
+                    line: {color: '#2196f3', width: 2}
+                });
+            }
+
+            if (prices[0].sma_200) {
+                traces.push({
+                    x: prices.map(p => p.date),
+                    y: prices.map(p => p.sma_200),
+                    type: 'scatter',
+                    mode: 'lines',
+                    name: 'SMA 200',
+                    line: {color: '#9c27b0', width: 2}
+                });
+            }
+
+            const layout = {
+                title: `${ticker} Stock Price`,
+                xaxis: {title: 'Date'},
+                yaxis: {title: 'Price ($)'},
+                height: 400,
+                showlegend: true
+            };
+
+            Plotly.newPlot('chartContainer', traces, layout);
+        }
+
+        // Display financial ratios
+        function displayRatios(ratios) {
+            if (!ratios || ratios.error) {
+                document.getElementById('ratiosContainer').innerHTML = '<div class="error">Unable to load ratios</div>';
+                return;
+            }
+
+            const ratioCards = [
+                {label: 'Current Price', value: ratios.price ? `$${ratios.price.toFixed(2)}` : 'N/A'},
+                {label: 'P/E Ratio', value: ratios.pe ? ratios.pe.toFixed(2) : 'N/A'},
+                {label: 'P/B Ratio', value: ratios.pb ? ratios.pb.toFixed(2) : 'N/A'},
+                {label: 'Dividend Yield', value: ratios.dividend_yield ? `${ratios.dividend_yield.toFixed(2)}%` : 'N/A'},
+                {label: 'Profit Margin', value: ratios.profit_margin ? `${ratios.profit_margin.toFixed(2)}%` : 'N/A'},
+                {label: 'ROE', value: ratios.roe ? `${ratios.roe.toFixed(2)}%` : 'N/A'}
+            ];
+
+            const html = ratioCards.map(ratio => `
+                <div class="ratio-card">
+                    <div class="ratio-value">${ratio.value}</div>
+                    <div class="ratio-label">${ratio.label}</div>
+                </div>
+            `).join('');
+
+            document.getElementById('ratiosContainer').innerHTML = html;
+        }
+
+        // Display dividends
+        function displayDividends(dividends) {
+            if (!dividends || dividends.length === 0) {
+                document.getElementById('dividendsContainer').innerHTML = '<div class="loading">No dividend data available</div>';
+                return;
+            }
+
+            const recentDividends = dividends.slice(-10).reverse();
+            const html = `
+                <table>
+                    <thead><tr><th>Date</th><th>Dividend</th></tr></thead>
+                    <tbody>
+                        ${recentDividends.map(d => `
+                            <tr><td>${d.date?.slice(0,10) || 'N/A'}</td><td>$${d.dividend?.toFixed(2) || 'N/A'}</td></tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            `;
+
+            document.getElementById('dividendsContainer').innerHTML = html;
+        }
+
+        // Portfolio functions
+        async function loadPortfolio() {
+            try {
+                const response = await fetch(`${API_BASE}/portfolio/summary`);
+                const data = await response.json();
+                displayPortfolio(data.positions);
+            } catch (error) {
+                showMessage('Error loading portfolio: ' + error.message, 'error');
+            }
+        }
+
+        async function addPosition() {
+            const ticker = document.getElementById('addTicker').value.toUpperCase();
+            const shares = parseFloat(document.getElementById('addShares').value);
+            const cost = parseFloat(document.getElementById('addCost').value);
+
+            if (!ticker || !shares || !cost) {
+                showMessage('Please fill all fields', 'error');
+                return;
+            }
+
+            try {
+                const response = await fetch(`${API_BASE}/portfolio`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ticker, shares, avg_cost: cost})
+                });
+
+                if (response.ok) {
+                    showMessage('Position added successfully!', 'success');
+                    loadPortfolio();
+                } else {
+                    showMessage('Error adding position', 'error');
+                }
+            } catch (error) {
+                showMessage('Error adding position: ' + error.message, 'error');
+            }
+        }
+
+        async function deletePosition(ticker) {
+            if (!confirm(`Delete position in ${ticker}?`)) return;
+
+            try {
+                const response = await fetch(`${API_BASE}/portfolio/${ticker}`, {
+                    method: 'DELETE'
+                });
+
+                if (response.ok) {
+                    showMessage('Position deleted successfully!', 'success');
+                    loadPortfolio();
+                } else {
+                    showMessage('Error deleting position', 'error');
+                }
+            } catch (error) {
+                showMessage('Error deleting position: ' + error.message, 'error');
+            }
+        }
+
+        function displayPortfolio(positions) {
+            if (!positions || positions.length === 0) {
+                document.getElementById('portfolioContainer').innerHTML = '<div class="loading">No positions in portfolio</div>';
+                return;
+            }
+
+            const html = `
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Ticker</th><th>Shares</th><th>Avg Cost</th><th>Current Price</th>
+                            <th>P&L</th><th>P&L %</th><th>P/E</th><th>P/B</th><th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${positions.map(pos => `
+                            <tr>
+                                <td>${pos.ticker}</td>
+                                <td>${pos.shares}</td>
+                                <td>$${pos.avg_cost?.toFixed(2) || 'N/A'}</td>
+                                <td>$${pos.current_price?.toFixed(2) || 'N/A'}</td>
+                                <td>${pos.pnl ? `$${pos.pnl.toFixed(2)}` : 'N/A'}</td>
+                                <td>${pos.pnl_percent ? `${pos.pnl_percent.toFixed(2)}%` : 'N/A'}</td>
+                                <td>${pos.pe?.toFixed(2) || 'N/A'}</td>
+                                <td>${pos.pb?.toFixed(2) || 'N/A'}</td>
+                                <td><button class="delete" onclick="deletePosition('${pos.ticker}')">Delete</button></td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            `;
+
+            document.getElementById('portfolioContainer').innerHTML = html;
+        }
+
+        // Export functions
+        async function exportChartData() {
+            if (!currentStockData?.prices) {
+                showMessage('No chart data to export', 'error');
+                return;
+            }
+
+            try {
+                const response = await fetch(`${API_BASE}/export/csv`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({rows: currentStockData.prices})
+                });
+
+                if (response.ok) {
+                    const blob = await response.blob();
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `stock_data_${currentStockData.ticker}.csv`;
+                    a.click();
+                    window.URL.revokeObjectURL(url);
+                }
+            } catch (error) {
+                showMessage('Error exporting data: ' + error.message, 'error');
+            }
+        }
+
+        async function exportDividends() {
+            if (!currentStockData?.dividends) {
+                showMessage('No dividend data to export', 'error');
+                return;
+            }
+
+            try {
+                const response = await fetch(`${API_BASE}/export/csv`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({rows: currentStockData.dividends})
+                });
+
+                if (response.ok) {
+                    const blob = await response.blob();
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `dividends_${currentStockData.ticker}.csv`;
+                    a.click();
+                    window.URL.revokeObjectURL(url);
+                }
+            } catch (error) {
+                showMessage('Error exporting data: ' + error.message, 'error');
+            }
+        }
+
+        // Utility functions
+        function showLoading(show) {
+            document.getElementById('loadingIndicator').style.display = show ? 'block' : 'none';
+        }
+
+        function showMessage(message, type) {
+            const container = document.getElementById('messageContainer');
+            const div = document.createElement('div');
+            div.className = type;
+            div.textContent = message;
+            container.appendChild(div);
+            
+            setTimeout(() => {
+                div.remove();
+            }, 5000);
+        }
+
+        // Enter key support
+        document.getElementById('tickerInput').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') loadStockData();
+        });
+    </script>
+</body>
+</html>
+

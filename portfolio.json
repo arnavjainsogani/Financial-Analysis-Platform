@@ -1,0 +1,14 @@
+{
+  "positions": [
+    {
+      "ticker": "AAPL",
+      "shares": 15.0,
+      "avg_cost": 133.33333333333334
+    },
+    {
+      "ticker": "MS",
+      "shares": 5.0,
+      "avg_cost": 20.0
+    }
+  ]
+}
